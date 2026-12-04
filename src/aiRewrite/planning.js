@@ -1,5 +1,6 @@
 import { defaultAiRewriteSettings } from '../settings/defaults.js';
 import { mergeScopeTagsWithBuiltins } from '../scope/model.js';
+import { scanScopeTagRanges } from '../scope/ranges.js';
 import { collectXmlCommentRanges, maskXmlCommentRanges } from './commentProtection.js';
 import { recordAiRewriteDebug } from './debug.js';
 import { collectVariableUpdateRanges } from '../text/variableUpdates.js';
@@ -22,44 +23,10 @@ function getEnabledScopeTags(settings) {
     return scopeTags.filter((tag) => tag?.enabled !== false);
 }
 
-function findNextScopeTagMatch(text, fromIndex, scopeTags) {
-    let nextMatch = null;
-    for (const scopeTag of scopeTags) {
-        const startIndex = text.indexOf(scopeTag.startTag, fromIndex);
-        if (startIndex < 0) continue;
-        if (!nextMatch || startIndex < nextMatch.index || (startIndex === nextMatch.index && scopeTag.startTag.length > nextMatch.scopeTag.startTag.length)) {
-            nextMatch = { index: startIndex, scopeTag };
-        }
-    }
-    return nextMatch;
-}
-
 export function collectScopeRanges(text, settings) {
     const scopeTags = getEnabledScopeTags(settings);
-    const ranges = [];
-    if (!text || scopeTags.length === 0) return ranges;
-
-    let cursor = 0;
-    while (cursor < text.length) {
-        const nextMatch = findNextScopeTagMatch(text, cursor, scopeTags);
-        if (!nextMatch) break;
-        const { index, scopeTag } = nextMatch;
-        const bodyStart = index + scopeTag.startTag.length;
-        const endIndex = text.indexOf(scopeTag.endTag, bodyStart);
-        if (endIndex < 0) {
-            cursor = bodyStart;
-            continue;
-        }
-        ranges.push({
-            start: index,
-            bodyStart,
-            bodyEnd: endIndex,
-            end: endIndex + scopeTag.endTag.length,
-            startTag: scopeTag.startTag,
-        });
-        cursor = endIndex + scopeTag.endTag.length;
-    }
-    return ranges;
+    if (!text || scopeTags.length === 0) return [];
+    return Array.from(scanScopeTagRanges(text, scopeTags)).filter(range => range.end >= 0);
 }
 
 function getContextWindow(text, items, maxContextChars) {
