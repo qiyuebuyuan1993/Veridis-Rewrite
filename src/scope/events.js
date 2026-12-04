@@ -12,7 +12,10 @@ export function bindScopeEvents() {
     const applyScopeTagValidationError = (message) => { $('#blai-scope-tag-input').addClass('blai-invalid').attr('aria-invalid', 'true'); $('#blai-scope-tag-error').addClass('is-visible').text(message); };
     const getScopeTagEditId = () => String($('#blai-scope-tag-input').data('scope-edit-id') || '');
     const resetScopeTagEditor = () => { $('#blai-scope-tag-input').val('').data('scope-edit-id', ''); $('#blai-scope-tag-label-input').val(''); $('#blai-scope-tag-group-select').val(DEFAULT_SCOPE_TAG_GROUP_ID); $('#blai-scope-tag-editor-modal').removeClass('blai-is-open').attr('aria-hidden', 'true'); $('#blai-scope-tag-action-menu').prop('hidden', true); $('#blai-scope-tag-menu-open').attr('aria-expanded', 'false'); clearScopeTagValidationState(); renderScopeTagsModal(); };
-    const normalizeScopeTagDraftStart = (tagText) => { const trimmed = String(tagText || '').trim(); return /^<[^<>/\s]+>$/.test(trimmed) ? trimmed : `<${trimmed.replace(/[<>]/g, '')}>`; };
+    const normalizeScopeTagDraftStart = (tagText) => {
+        const trimmed = String(tagText || '').trim();
+        return trimmed.startsWith('<') && trimmed.endsWith('>') ? trimmed : `<${trimmed.replace(/[<>]/g, '')}>`;
+    };
     const buildScopeTagInputFromEditor = () => {
         const rawTagText = String($('#blai-scope-tag-input').val() || '').trim();
         const labelText = String($('#blai-scope-tag-label-input').val() || '').trim();
@@ -46,7 +49,7 @@ export function bindScopeEvents() {
         const normalized = mergeScopeTagsWithBuiltins(sourceScopeTags, dismissedBuiltinKeys); settings.scopeTagBuiltinDismissed = dismissedBuiltinKeys; settings.scopeTags = normalizeScopeTagsToKnownGroups(normalized); saveSettingsDebounced(); renderScopeTagsModal(); return normalized;
     };
     const saveScopeTag = () => {
-        const parsed = parseScopeTagInput(buildScopeTagInputFromEditor()); if (!parsed.ok) { applyScopeTagValidationError(parsed.error.message); $('#blai-scope-tag-input').trigger('focus'); return false; }
+        const parsed = parseScopeTagInput(buildScopeTagInputFromEditor(), { allowClass: true }); if (!parsed.ok) { applyScopeTagValidationError(parsed.error.message); $('#blai-scope-tag-input').trigger('focus'); return false; }
         const editId = getScopeTagEditId(); const scopeTags = mergeScopeTagsWithBuiltins(settings.scopeTags, settings.scopeTagBuiltinDismissed); const currentTag = editId ? scopeTags.find((tag) => tag.id === editId) : null;
         if (scopeTags.find((tag) => tag.startTag === parsed.value.startTag && tag.id !== editId)) { applyScopeTagValidationError('该范围标签已存在，无需重复添加。'); $('#blai-scope-tag-input').trigger('focus'); return false; }
         const currentBuiltinKey = currentTag?.builtinKey || ''; const inferredBuiltinKey = getBuiltinScopeTagKeyForStartTag(parsed.value.startTag); const nextBuiltinKey = currentBuiltinKey ? (inferredBuiltinKey || currentBuiltinKey) : inferredBuiltinKey; const dismissedBuiltinKeys = [...normalizeScopeTagBuiltinDismissedList(settings.scopeTagBuiltinDismissed)]; if (currentBuiltinKey && inferredBuiltinKey && inferredBuiltinKey !== currentBuiltinKey) dismissedBuiltinKeys.push(currentBuiltinKey);

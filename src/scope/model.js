@@ -17,6 +17,7 @@ export function collectMvuStatusPlaceholderRanges(text) {
 
 const SCOPE_TAG_NAME_PATTERN = /^[\p{L}\p{N}_:][\p{L}\p{N}\p{M}_.:~-]*$/u;
 const SCOPE_TAG_START_PATTERN = /^<([\p{L}\p{N}_:][\p{L}\p{N}\p{M}_.:~-]*)>$/u;
+const CLASS_SCOPE_TAG_START_PATTERN = /^<([^<>\s/]+)\s+class\s*=\s*(["'])([^\s"'<>]+)\2\s*>$/iu;
 const SCOPE_TAG_LABEL_SEPARATOR = '//';
 const DEFAULT_SCOPE_TAG_LABEL = '范围';
 export const DEFAULT_SCOPE_TAG_GROUP_ID = 'default';
@@ -95,7 +96,7 @@ export function normalizeScopeTagCollapsedGroupList(entries, groups = []) {
     return normalized;
 }
 
-export function parseScopeTagInput(input) {
+export function parseScopeTagInput(input, { allowClass = false } = {}) {
     const source = String(input ?? '').trim();
     if (!source) {
         return { ok: false, error: { message: '请输入标签名或完整起始标签，例如 状态、<horae>，备注可填在下方。' } };
@@ -111,22 +112,29 @@ export function parseScopeTagInput(input) {
 
     const match = tagSource.match(SCOPE_TAG_START_PATTERN);
     const bareTagName = SCOPE_TAG_NAME_PATTERN.test(tagSource) ? tagSource : '';
-    if (!match && !bareTagName) {
+    const classMatch = allowClass ? tagSource.match(CLASS_SCOPE_TAG_START_PATTERN) : null;
+    const classTagName = classMatch && SCOPE_TAG_NAME_PATTERN.test(classMatch[1]) ? classMatch[1].toLowerCase() : '';
+    const tagName = match?.[1] || bareTagName || classTagName;
+    if (!tagName) {
         const bracketMatch = tagSource.match(/^<([^<>/\s][^<>]*)>$/);
         const rawName = bracketMatch ? bracketMatch[1].trim() : tagSource.replace(/[<>]/g, '').trim();
+        if (allowClass && /\s/.test(rawName)) {
+            return { ok: false, error: { message: '请输入标签名，或用 <div class="fate-body"> 指定一个类名。' } };
+        }
         if (rawName && !SCOPE_TAG_NAME_PATTERN.test(rawName)) {
             return { ok: false, error: { message: '标签名必须以中文、字母、数字、下划线或冒号开头，可包含中文、字母、数字、冒号、下划线、短横线、点号和波浪号。' } };
         }
         return { ok: false, error: { message: '请输入标签名或无属性起始标签，例如 状态、UpdateVariable、<horae>。' } };
     }
 
-    const tagName = match ? match[1] : bareTagName;
+    const className = classTagName ? classMatch[3] : '';
     return {
         ok: true,
         value: {
             label,
             tagName,
-            startTag: `<${tagName}>`,
+            ...(className ? { className } : {}),
+            startTag: className ? `<${tagName} class="${className}">` : `<${tagName}>`,
             endTag: `</${tagName}>`,
         },
     };
@@ -207,17 +215,19 @@ export function normalizeScopeTagEntry(entry, fallbackId = '') {
     const migratedBuiltinKey = sourceBuiltinKey === '<horea>'
         ? '<horaeevent>'
         : sourceBuiltinKey;
-    const parsed = parseScopeTagInput(migratedStartTag);
+    const parsed = parseScopeTagInput(migratedStartTag, { allowClass: true });
     if (!parsed.ok) return null;
+    const { tagName, className, startTag, endTag } = parsed.value;
     const groupId = String(entry.groupId || DEFAULT_SCOPE_TAG_GROUP_ID).trim() || DEFAULT_SCOPE_TAG_GROUP_ID;
     const builtinKey = normalizeScopeTagBuiltinKey(
         migratedBuiltinKey || (entry.builtin === true && rawId === 'builtin-scope-tag-3' ? '<horaeevent>' : migratedBuiltinKey),
-        parsed.value.startTag
+        startTag
     );
     return {
         id: String(entry.id || fallbackId || createScopeTagId()),
-        startTag: parsed.value.startTag,
-        endTag: parsed.value.endTag,
+        startTag,
+        endTag,
+        ...(className ? { tagName, className } : {}),
         label: normalizeScopeTagLabel(entry.label),
         enabled: entry.enabled !== false,
         groupId,
