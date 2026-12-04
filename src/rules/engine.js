@@ -4,6 +4,7 @@ import { programRuntimeState } from './state.js';
 import { logger } from '../log.js';
 import { buildSimpleWildcardPattern, compileRegexTarget } from './regex.js';
 import { collectMvuStatusPlaceholderRanges, mergeScopeTagsWithBuiltins } from '../scope/model.js';
+import { scanScopeTagRanges } from '../scope/ranges.js';
 import { buildChineseVariantPattern, getChineseTextVariantLengths } from '../zh/conversion.js';
 import { getZhVariantCompatOptions, isZhDictionaryReady } from '../zh/dictionary.js';
 
@@ -489,40 +490,17 @@ export function countScopedProcessorMatches(originalText, processors = [], setti
         if (end > start) hitCount += countProcessorMatches(originalText.slice(start, end), processors);
     };
 
-    while (cursor < originalText.length) {
-        const nextMatch = findNextScopeTagMatch(originalText, cursor, scopeTags);
-        if (!nextMatch) {
-            if (!shouldCleanseInside) countRange(cursor, originalText.length);
+    for (const { start, bodyStart, bodyEnd, end } of scanScopeTagRanges(originalText, scopeTags)) {
+        if (!shouldCleanseInside) countRange(cursor, start);
+        if (bodyEnd < 0) {
+            cursor = bodyStart;
             break;
         }
-
-        const { index, scopeTag } = nextMatch;
-        if (!shouldCleanseInside) countRange(cursor, index);
-
-        const tagBodyStart = index + scopeTag.startTag.length;
-        const endIndex = originalText.indexOf(scopeTag.endTag, tagBodyStart);
-        if (endIndex < 0) {
-            if (!shouldCleanseInside) countRange(tagBodyStart, originalText.length);
-            break;
-        }
-
-        if (shouldCleanseInside) countRange(tagBodyStart, endIndex);
-        cursor = endIndex + scopeTag.endTag.length;
+        if (shouldCleanseInside) countRange(bodyStart, bodyEnd);
+        cursor = end;
     }
-
+    if (!shouldCleanseInside) countRange(cursor, originalText.length);
     return hitCount;
-}
-
-function findNextScopeTagMatch(text, fromIndex, scopeTags) {
-    let nextMatch = null;
-    for (const scopeTag of scopeTags) {
-        const startIndex = text.indexOf(scopeTag.startTag, fromIndex);
-        if (startIndex < 0) continue;
-        if (!nextMatch || startIndex < nextMatch.index || (startIndex === nextMatch.index && scopeTag.startTag.length > nextMatch.scopeTag.startTag.length)) {
-            nextMatch = { index: startIndex, scopeTag };
-        }
-    }
-    return nextMatch;
 }
 
 /**
@@ -629,35 +607,27 @@ export function applyScopedCompiledReplacementsWithTrackedRanges(originalText, p
         return { text: output, ranges: trackedRanges, valid };
     }
 
-    while (cursor < source.length) {
-        const nextMatch = findNextScopeTagMatch(source, cursor, scopeTags);
-        if (!nextMatch) {
-            appendRange(cursor, source.length, !shouldCleanseInside);
-            break;
+    for (const { start, bodyStart, bodyEnd, end } of scanScopeTagRanges(source, scopeTags)) {
+        if (start > cursor) {
+            appendRange(cursor, start, !shouldCleanseInside);
         }
 
-        const { index, scopeTag } = nextMatch;
-        if (index > cursor) {
-            appendRange(cursor, index, !shouldCleanseInside);
-        }
-
-        const tagBodyStart = index + scopeTag.startTag.length;
-        const endIndex = source.indexOf(scopeTag.endTag, tagBodyStart);
-        if (endIndex < 0) {
+        if (bodyEnd < 0) {
             if (shouldCleanseInside) {
-                appendRange(index, source.length, false);
+                cursor = start;
                 break;
             }
-            appendRange(index, tagBodyStart, false);
-            cursor = tagBodyStart;
+            appendRange(start, bodyStart, false);
+            cursor = bodyStart;
             continue;
         }
 
-        appendRange(index, tagBodyStart, false);
-        appendRange(tagBodyStart, endIndex, shouldCleanseInside);
-        appendRange(endIndex, endIndex + scopeTag.endTag.length, false);
-        cursor = endIndex + scopeTag.endTag.length;
+        appendRange(start, bodyStart, false);
+        appendRange(bodyStart, bodyEnd, shouldCleanseInside);
+        appendRange(bodyEnd, end, false);
+        cursor = end;
     }
+    if (cursor < source.length) appendRange(cursor, source.length, !shouldCleanseInside);
 
     if (trackedRanges.length !== ranges.length) valid = false;
     return { text: output, ranges: trackedRanges, valid };
