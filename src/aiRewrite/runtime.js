@@ -8,6 +8,7 @@ import { getMessageDiffMeta, isMessageDiffReverted } from '../diff/messageMeta.j
 import { getMessageDiffBranchKey } from '../chat/messageBranch.js';
 import { getCurrentChatIdentity } from '../host/context.js';
 import { getMessageWriteCoordinator } from '../integrations/messageWriteCoordinator.js';
+import { willStudioAutoRewriteDraft } from '../integrations/autoRewriteStudio.js';
 import { generationLifecycle } from '../host/generationLifecycle.js';
 import { AiRewriteRequestFormatError, isAiRewriteRequestFormatError, isBadRequestError, requestAiRewrite, getAiRewriteTransport } from './generation.js';
 import { recordAiRewriteDebug } from './debug.js';
@@ -732,13 +733,8 @@ function buildAiRewriteCandidate(payload, options = {}) {
         if (String(payload.chatId || '') !== validation.session.chatId) {
             return { task: null, reason: '生成事务聊天身份不一致' };
         }
-        try {
-            const studio = globalThis[Symbol.for('st.auto-rewrite-studio.runtime')];
-            if (studio?.willAutoRewriteDraft?.(chat, index, msg) === true) {
-                return { task: null, reason: '首稿将由审校工作台自动重写' };
-            }
-        } catch {
-            // A Studio probe failure leaves automatic rewrite available.
+        if (!validation.session.studioRevision && willStudioAutoRewriteDraft(chat, index, msg)) {
+            return { task: null, reason: '首稿将由审校工作台自动重写' };
         }
     } else if (options.manual !== true) {
         return { task: null, reason: '自动 AI 改写缺少生成事务身份' };
