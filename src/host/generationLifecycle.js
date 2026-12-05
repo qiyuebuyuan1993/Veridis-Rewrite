@@ -1,3 +1,5 @@
+import { isCurrentStudioRevision, isStudioRewriteOutputPending, STUDIO_OUTPUT_PENDING } from '../integrations/autoRewriteStudio.js';
+
 export function classifyHostGenerationStart(type, options, dryRun) {
     const mode = typeof type === 'string' && type ? type : 'generation';
     if (dryRun === true) return { track: false, mode, reason: 'dry-run' };
@@ -45,7 +47,7 @@ export class GenerationLifecycleRegistry {
         });
     }
 
-    startGeneration({ chatId, chat, mode = 'unknown' } = {}) {
+    startGeneration({ chatId, chat, mode = 'unknown', studioRevision = null } = {}) {
         this.cancelActive('superseded-by-new-generation');
         const normalizedChatId = String(chatId || '');
         const generationId = `generation-${++this.sequence}`;
@@ -56,6 +58,7 @@ export class GenerationLifecycleRegistry {
             messageId: null,
             messageRef: null,
             mode: String(mode || 'unknown'),
+            ...(studioRevision ? { studioRevision } : {}),
             phase: 'active',
             finalSource: '',
             requestState: 'idle',
@@ -232,6 +235,14 @@ export class GenerationLifecycleRegistry {
         const message = chat[session.messageId];
         if (message !== session.messageRef) return { ok: false, reason: 'message-reference-changed' };
         if (!isAssistantMessage(message)) return { ok: false, reason: 'message-not-assistant' };
+        if (session.studioRevision) {
+            if (session.messageId !== chat.length - 1 || !isCurrentStudioRevision(message, session.studioRevision)) {
+                return { ok: false, reason: 'studio-revision-changed' };
+            }
+        } else if (session.finalSource === STUDIO_OUTPUT_PENDING
+            || isStudioRewriteOutputPending(chat, session.messageId, message)) {
+            return { ok: false, reason: STUDIO_OUTPUT_PENDING };
+        }
         return { ok: true, reason: '', session, message };
     }
 

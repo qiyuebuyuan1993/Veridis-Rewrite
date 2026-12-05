@@ -21,6 +21,7 @@ import { handleStreamingToken, injectDiffButtonsStreamingSafe, resetStreamingPro
 import { initDomObserver, initPersonaProtectionObserver } from '../dom/observer.js';
 import { clearPendingShujukuRewrite, markLatestMessageShujukuRewritePending } from '../shujuku/realtime.js';
 import { getMessageWriteCoordinator } from '../integrations/messageWriteCoordinator.js';
+import { isCurrentStudioRevision, isStudioRewriteOutputPending, STUDIO_OUTPUT_PENDING, STUDIO_REWRITE_SAVED } from '../integrations/autoRewriteStudio.js';
 import { logger } from '../log.js';
 
 export function initRealtimeInterceptor() {
@@ -41,6 +42,7 @@ export function bindHostLifecycleEvents() {
     let messageReceivedHasMvuPriority = false;
     let pendingInitiatingUserMessage = null;
     let currentCharacter = getCurrentCharacterContext();
+    const handledStudioRevisions = new WeakMap();
     const updateMessageReceivedOrder = () => {
         if (!event_types.MESSAGE_RECEIVED) return;
         const needsMvuPriority = getMvuIntegrationSignal() === 'detected';
@@ -123,6 +125,8 @@ export function bindHostLifecycleEvents() {
             }, 'warn');
             return;
         }
+        if (source === STUDIO_REWRITE_SAVED
+            && !generationLifecycle.validate(resolution.generationId, { chat, chatId: resolution.chatId }).ok) return;
         streamingRuntimeState.isStreamingGeneration = false;
 
         if (!generationLifecycle.markFinalSource(resolution.generationId, source)) {
@@ -161,25 +165,66 @@ export function bindHostLifecycleEvents() {
             phase: 'direct',
         });
     };
+    const deferPendingStudioOutput = (chat, messageId, message, source, generationId, chatId) => {
+        if (source === STUDIO_REWRITE_SAVED || !isStudioRewriteOutputPending(chat, messageId, message)) return false;
+        const resolution = generationLifecycle.bindMessage(messageId, {
+            chat, chatId, generationId, source: STUDIO_OUTPUT_PENDING,
+        });
+        if (resolution.ok && generationLifecycle.markFinalSource(generationId, STUDIO_OUTPUT_PENDING)) {
+            streamingRuntimeState.isStreamingGeneration = false;
+            generationLifecycle.clearStreamingProgram(generationId);
+        }
+        return true;
+    };
     const finalizeGenerationMessage = (messageId, source, generationId = '') => {
         const chat = getAppContext().chat;
         const message = chat?.[messageId];
         const chatId = getCurrentChatIdentity();
         const expectedGeneration = generationId || generationLifecycle.getActive()?.generationId || '';
+        const fromStudio = source === STUDIO_REWRITE_SAVED;
+        const current = () => {
+            const session = generationLifecycle.getActive();
+            return session?.generationId === expectedGeneration
+                && Boolean(session.studioRevision) === fromStudio
+                && getAppContext().chat === chat && getCurrentChatIdentity() === chatId
+                && messageId === chat?.length - 1 && chat[messageId] === message;
+        };
+        const defer = () => deferPendingStudioOutput(chat, messageId, message, source, expectedGeneration, chatId);
+        if (!current() || defer()) return;
         const finish = () => {
-            if (getAppContext().chat !== chat || getCurrentChatIdentity() !== chatId
-                || chat?.[messageId] !== message || messageId !== chat.length - 1
-                || generationLifecycle.getActive()?.generationId !== expectedGeneration) return;
+            if (!current() || defer()) return;
             return finalizeGenerationMessageWithLease(messageId, source, expectedGeneration);
         };
         const coordinator = getMessageWriteCoordinator();
         // A streaming AI request owns this lease while waiting for this final host receipt.
-        if (coordinator.isOwner(chat, 'veridis-rewrite')) return finish();
+        if (!fromStudio && coordinator.isOwner(chat, 'veridis-rewrite')) return finish();
         // Host render/save hooks can emit events while another extension holds
         // the lease. Enqueue without making that hook await its own queue tail.
         void coordinator.run(chat, 'veridis-rewrite', finish)
             .catch(error => logger.error('最终正文协调失败，未继续净化', error));
     };
+
+    eventSource.on(STUDIO_REWRITE_SAVED, (payload) => {
+        const { chat, messageId, message, swipeId, revisionId } = payload || {};
+        const revision = { swipeId, revisionId };
+        const chatId = getCurrentChatIdentity();
+        if (!chatId || !Array.isArray(chat) || getAppContext().chat !== chat
+            || !Number.isInteger(messageId) || messageId !== chat.length - 1
+            || chat[messageId] !== message || !isAssistantMessage(message)
+            || !isCurrentStudioRevision(message, revision)) return;
+        if (streamingRuntimeState.isStreamingGeneration && generationLifecycle.getActive()?.phase === 'active') return;
+
+        const handled = handledStudioRevisions.get(message) || new Set();
+        if (handled.has(revisionId)) return;
+        const session = generationLifecycle.startGeneration({ chatId, chat, mode: 'studio-rewrite', studioRevision: revision });
+        const resolution = generationLifecycle.bindMessage(messageId, {
+            chat, chatId, generationId: session.generationId, source: STUDIO_REWRITE_SAVED,
+        });
+        if (!resolution.ok) return;
+        handled.add(revisionId);
+        handledStudioRevisions.set(message, handled);
+        finalizeGenerationMessage(messageId, STUDIO_REWRITE_SAVED, session.generationId);
+    });
     const cancelAutomaticGeneration = (reason) => {
         pendingInitiatingUserMessage = null;
         generationLifecycle.cancelActive(reason);
