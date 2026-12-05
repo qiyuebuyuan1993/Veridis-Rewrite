@@ -732,6 +732,14 @@ function buildAiRewriteCandidate(payload, options = {}) {
         if (String(payload.chatId || '') !== validation.session.chatId) {
             return { task: null, reason: '生成事务聊天身份不一致' };
         }
+        try {
+            const studio = globalThis[Symbol.for('st.auto-rewrite-studio.runtime')];
+            if (studio?.willAutoRewriteDraft?.(chat, index, msg) === true) {
+                return { task: null, reason: '首稿将由审校工作台自动重写' };
+            }
+        } catch {
+            // A Studio probe failure leaves automatic rewrite available.
+        }
     } else if (options.manual !== true) {
         return { task: null, reason: '自动 AI 改写缺少生成事务身份' };
     }

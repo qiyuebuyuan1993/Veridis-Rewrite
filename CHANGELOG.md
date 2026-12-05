@@ -4,6 +4,10 @@
 
 原作者：[The-Veridis-Lion](https://github.com/The-Veridis-Lion)。原项目：[GitHub](https://github.com/The-Veridis-Lion/Veridis-Rewrite) / [Discord](https://discord.com/channels/1134557553011998840/1488671923776000020)。本修改版继续遵守 README 中完整保留的[许可与版权](README.md#许可与版权)，仅供非商业使用。
 
+## 2026-12-05 修复52
+
+- 审校工作台确认接手当前普通生成的首稿时，词汇映射跳过该首稿的自动 AI 改写。程序净化、手动 AI 改写和工作台未接手的消息照常处理。
+
 ## 2026-12-04 修复51
 
 - 标签作用范围支持填写 `<div class="fate-body">`。按完整类名和对应闭标签定位正文，支持同名标签嵌套，程序净化和 AI 改写共用保护与净化范围。

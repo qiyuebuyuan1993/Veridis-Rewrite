@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { initAppContext } from '../src/host/appContext.js';
 import { bindHostLifecycleEvents } from '../src/host/lifecycleEvents.js';
 import { generationLifecycle } from '../src/host/generationLifecycle.js';
-import { resetAiRewriteRuntimeState } from '../src/aiRewrite/runtime.js';
+import { maybeNotifyAiRewriteReadyFromStreamingText, resetAiRewriteRuntimeState, runAiRewriteForMessageNow } from '../src/aiRewrite/runtime.js';
+import { getMessageWriteCoordinator } from '../src/integrations/messageWriteCoordinator.js';
 import { defaultSettings, defaultAiRewriteSettings, extensionName } from '../src/settings/defaults.js';
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -32,7 +33,7 @@ function fixture() {
         getSillyTavernContext: () => host, saveChat: host.saveChat, saveSettingsDebounced() {} });
     generationLifecycle.configure({ getCurrentChatId: () => 'host:start-send', getCurrentChat: () => chat });
     bindHostLifecycleEvents();
-    return { chat, host, emit: (event, ...args) => listeners.get(event)?.(...args),
+    return { chat, host, settings, emit: (event, ...args) => listeners.get(event)?.(...args),
         send() { chat.push({ is_user: true, mes: 'user' }); listeners.get('MESSAGE_SENT')(chat.length - 1); } };
 }
 const reply = () => ({ ok: true, status: 200, json: async () => ({ choices: [{ message: { content: JSON.stringify({ 'hit-1': '他认真地检查桌面。' }) } }] }) });
@@ -135,4 +136,70 @@ for (const navigate of [false, true]) test(`non-streaming new Swipe receipt befo
     assert.deepEqual(message.swipes.slice(0, 2), ['first', 'second']);
     assert.equal(requests, 1);
     resetAiRewriteRuntimeState();
+});
+
+for (const streaming of [false, true]) test(`Studio-owned first draft keeps program mappings and skips automatic AI, streaming=${streaming}`, async t => {
+    const f = fixture();
+    f.settings.rules[0].subRules.push({
+        enabled: true, mode: 'text', rewriteMode: 'program', targets: ['桌面'], replacements: ['桌板'],
+    });
+    if (streaming) f.settings.aiRewrite.xmlScopeTag = 'content';
+    const wrap = text => streaming ? `<content>${text}</content>` : text;
+    const message = { is_user: false, mes: wrap('他极其认真地检查桌面。'), extra: { qqj_v3_recall_receipt: { keep: true } } };
+    const runtimeKey = Symbol.for('st.auto-rewrite-studio.runtime');
+    let probes = 0;
+    globalThis[runtimeKey] = {
+        willAutoRewriteDraft: (chat, index, target) => {
+            assert.equal(chat, f.chat);
+            assert.equal(index, 2);
+            assert.equal(target, message);
+            probes++;
+            return true;
+        },
+    };
+    t.after(() => { delete globalThis[runtimeKey]; resetAiRewriteRuntimeState(); });
+    const request = t.mock.method(globalThis, 'fetch', async () => reply());
+
+    f.emit('GENERATION_STARTED', 'normal', {}, false);
+    f.send();
+    f.chat.push(message);
+    if (streaming) {
+        maybeNotifyAiRewriteReadyFromStreamingText(2, message.mes, { hostCommitted: true });
+        await pause(0);
+        assert.equal(request.mock.callCount(), 0);
+    }
+    f.emit('GENERATION_ENDED', f.chat.length);
+    f.emit('MESSAGE_RECEIVED', 2, 'normal');
+    await getMessageWriteCoordinator().run(f.chat, 'test-barrier', () => {});
+
+    assert.equal(message.mes, wrap('他极其认真地检查桌板。'));
+    assert.equal(request.mock.callCount(), 0);
+    assert.ok(probes > 0);
+    const automaticProbes = probes;
+    await runAiRewriteForMessageNow(2, { manual: true });
+    assert.equal(request.mock.callCount(), 1);
+    assert.equal(probes, automaticProbes);
+    assert.deepEqual(message.extra.qqj_v3_recall_receipt, { keep: true });
+});
+
+for (const throws of [false, true]) test('automatic AI remains available without a Studio claim, probeThrows=' + throws, async t => {
+    const f = fixture();
+    const runtimeKey = Symbol.for('st.auto-rewrite-studio.runtime');
+    const probe = t.mock.fn(() => {
+        if (throws) throw new Error('Studio unavailable');
+        return false;
+    });
+    globalThis[runtimeKey] = { willAutoRewriteDraft: probe };
+    t.after(() => { delete globalThis[runtimeKey]; resetAiRewriteRuntimeState(); });
+    const request = t.mock.method(globalThis, 'fetch', async () => reply());
+
+    f.emit('GENERATION_STARTED', 'normal', {}, false);
+    f.send();
+    const message = { is_user: false, mes: '他极其认真地检查桌面。', extra: {} };
+    f.chat.push(message);
+    f.emit('GENERATION_ENDED', f.chat.length);
+    f.emit('MESSAGE_RECEIVED', 2, 'normal');
+    await until(() => message.mes === '他认真地检查桌面。');
+    assert.ok(probe.mock.callCount() > 0);
+    assert.equal(request.mock.callCount(), 1);
 });

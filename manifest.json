@@ -4,7 +4,7 @@
     "js": "index.js",
     "css": "style.css",
     "author": "Veridis",
-    "version": "3.5.0-fix.51",
+    "version": "3.5.0-fix.52",
     "description": "在关键词净化基础上增加可选 OpenAI 兼容局部改写。",
-    "update_note": "修复51新增标签作用范围的 class 匹配，按对应闭标签限定保护和净化范围。"
+    "update_note": "修复52在审校工作台接手普通生成首稿时跳过词汇映射的自动 AI 改写，继续执行程序净化。"
 }
