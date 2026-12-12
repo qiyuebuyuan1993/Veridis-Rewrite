@@ -1,0 +1,9 @@
+{
+  "display_name": "屏蔽词净化助手 AI 改写版",
+  "loading_order": 110,
+  "author": "Veridis",
+  "version": "3.5.0-fix.58",
+  "description": "Veridis Rewrite 的规则净化与 AI 局部改写使用说明。",
+  "update_note": "本版仅包含使用说明和扩展清单，不加载脚本，也不会改动聊天、规则或设置。",
+  "auto_update": false
+}
